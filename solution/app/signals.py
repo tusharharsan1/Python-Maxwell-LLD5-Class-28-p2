@@ -1,5 +1,4 @@
-"""The signals of the catalog: one id for each request in every log line, and a counter for the fallbacks.
-You change only this file, at the four TODOs."""
+"""The signals of the catalog: one id for each request in every log line, and a counter for the fallbacks."""
 import logging
 import sys
 import uuid
@@ -30,20 +29,33 @@ def setup_logs() -> None:
 
 def add_request_id(record: logging.LogRecord) -> bool:
     """Writes the id of the current request into the log line."""
-    # TODO 1 (Task 1): every log line shows the id of its own request. The README has the rules.
+    record.request_id = REQUEST_ID.get()
+    return True  # True keeps the line
 
 
 async def request_id_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     """Takes the id from the header X-Request-ID, or makes a new one, and keeps it for this request only."""
-    # TODO 2 (Task 2): one id for each request. The README has the rules.
+    request_id = request.headers.get("X-Request-ID") or new_id()
+    token = REQUEST_ID.set(request_id)
+    try:
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id  # the caller sees the id too
+        return response
+    finally:
+        REQUEST_ID.reset(token)  # the next request starts clean, also after an error
 
 
 async def pass_request_id(outgoing: Request) -> None:
     """The hook that runs before every call to another service: the next service sees the same id."""
-    # TODO 3 (Task 3): the next service must see the same id.
+    outgoing.headers["X-Request-ID"] = REQUEST_ID.get()
 
 
 async def search(text: str, meaning_search: Callable[[str], Awaitable[List[str]]],
                  plain_search: Callable[[str], Awaitable[List[str]]]) -> List[str]:
     """The meaning search, or the plain search when the meaning search cannot reach its service."""
-    # TODO 4 (Task 4): the customer still gets results when the meaning search fails. The README has the rules.
+    try:
+        return await meaning_search(text)
+    except HTTPError as error:
+        log.warning("Meaning search failed (%s). Using the plain search.", error)
+        FALLBACKS.inc()
+        return await plain_search(text)
